@@ -20,6 +20,7 @@
   "background": {
     "service_worker": "src/background/service_worker.js",
     "scripts": [
+      "src/utils/browser_polyfill.js",
       "src/epub/jszip.min.js",
       "src/utils/logger.js",
       "src/utils/sanitize.js",

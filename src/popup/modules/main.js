@@ -8,6 +8,30 @@ const browserAPI = typeof browser !== 'undefined' ? browser : chrome;
 // Global settings object from settings.js (loaded via script tag)
 // We assume Settings is available on window/global scope
 
+/**
+ * Trigger a file download from the popup context (Safari fallback).
+ * Safari lacks the downloads API in the service worker, so the SW
+ * returns base64 EPUB data and the popup triggers it via an <a> click.
+ */
+function triggerPopupDownload(base64Data, filename) {
+    const byteChars = atob(base64Data);
+    const byteArray = new Uint8Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+        byteArray[i] = byteChars.charCodeAt(i);
+    }
+    const blob = new Blob([byteArray], { type: 'application/epub+zip' });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 class PopupController {
     constructor() {
         this.ui = new UIManager();
@@ -236,6 +260,11 @@ class PopupController {
             const response = await Promise.race([sendMessagePromise, timeoutPromise]);
 
             if (response && response.success) {
+                // Safari: service worker can't trigger downloads, handle it here
+                if (response.safariDownload) {
+                    triggerPopupDownload(response.safariDownload.base64, response.safariDownload.filename);
+                }
+
                 this.ui.setSendButtonState('success', response.message);
 
                 // Refresh files after delay
@@ -268,6 +297,11 @@ class PopupController {
             });
 
             if (response && response.success) {
+                // Safari: service worker can't trigger downloads, handle it here
+                if (response.safariDownload) {
+                    triggerPopupDownload(response.safariDownload.base64, response.safariDownload.filename);
+                }
+
                 this.ui.setDownloadButtonState('success');
             } else {
                 this.ui.setDownloadButtonState('error', response?.error || 'Unknown error');

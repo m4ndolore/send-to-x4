@@ -15,6 +15,7 @@
 if (typeof importScripts === 'function') {
     try {
         importScripts(
+            '../utils/browser_polyfill.js',
             '../epub/jszip.min.js',
             '../utils/logger.js',
             '../utils/sanitize.js',
@@ -175,9 +176,9 @@ async function handleDownloadArticle(article, sendResponse) {
         console.log('[X4 SW] EPUB generated for download:', filename, 'size:', arrayBuffer.byteLength);
 
         // Download the EPUB
-        await downloadEpubFallback(arrayBuffer, filename);
+        const dlResult = await downloadEpubFallback(arrayBuffer, filename);
 
-        sendResponse({ success: true, message: 'Downloaded!' });
+        sendResponse({ success: true, message: 'Downloaded!', ...(dlResult || {}) });
 
     } catch (error) {
         console.error('[X4 SW] Download error:', error);
@@ -272,13 +273,14 @@ async function handleSendArticle(messageData, sender, sendResponse) {
         await logToPopup(`Upload failed (${uploadResult.error}), falling back to download.`);
         if (tabId) await sendStatusUpdate(sender, 'downloading', 'Downloading (X4 upload failed)...');
 
-        await downloadEpubFallback(arrayBuffer, filename);
+        const dlResult = await downloadEpubFallback(arrayBuffer, filename);
 
         sendResponse({
             success: true,
             message: '📥 EPUB downloaded',
             downloadTriggered: true,
-            uploadError: uploadResult.error
+            uploadError: uploadResult.error,
+            ...(dlResult || {})
         });
 
     } catch (error) {
@@ -295,14 +297,26 @@ async function handleSendArticle(messageData, sender, sendResponse) {
  * Download EPUB as fallback
  * Chrome MV3 service workers: Use data URL (can't use createObjectURL)
  * Firefox MV3 service workers: Use Blob URL (data URLs blocked for security)
+ * Safari: No downloads API — returns base64 data for the popup to trigger download
  */
 async function downloadEpubFallback(arrayBuffer, filename) {
     try {
         console.log('[X4 SW] Triggering download fallback...');
 
-        // Detect if we're in Firefox (has 'browser' namespace) or Chrome
-        const isFirefox = typeof browser !== 'undefined' && typeof browser.runtime !== 'undefined';
-        console.log('[X4 SW] Browser detected:', isFirefox ? 'Firefox' : 'Chrome');
+        const { isFirefox, isSafari } = globalThis.X4_BROWSER || {};
+        console.log('[X4 SW] Browser detected:', isFirefox ? 'Firefox' : isSafari ? 'Safari' : 'Chrome');
+
+        // Safari: no downloads API — return data for popup-side download
+        if (isSafari) {
+            console.log('[X4 SW] Safari detected, returning data for popup download...');
+            const bytes = new Uint8Array(arrayBuffer);
+            let binary = '';
+            for (let i = 0; i < bytes.length; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            const base64 = btoa(binary);
+            return { safariDownload: { base64, filename } };
+        }
 
         let downloadUrl;
 
@@ -343,6 +357,8 @@ async function downloadEpubFallback(arrayBuffer, filename) {
                 console.log('[X4 SW] Blob URL revoked');
             }, 1000);
         }
+
+        return null;
     } catch (error) {
         console.error('[X4 SW] Download failed:', error);
         throw error;
@@ -359,9 +375,9 @@ async function handleDownloadEpub(payload) {
     const filename = EpubBuilder.generateFilename(article);
     const arrayBuffer = await EpubBuilder.blobToArrayBuffer(epubBlob);
 
-    await downloadEpubFallback(arrayBuffer, filename);
+    const dlResult = await downloadEpubFallback(arrayBuffer, filename);
 
-    return { success: true, filename };
+    return { success: true, filename, ...(dlResult || {}) };
 }
 
 console.log('[X4 Service Worker] Ready');
